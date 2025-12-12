@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
-use vir::def::{SnapPos, SpanKind, suffix_local_stmt_id};
-use vir::messages::Span as ASpan;
+use vir::ast::VarIdent;
+use vir::def::{SnapPos, SpanKind, suffix_local_unique_id, user_local_name};
+use vir::messages::{Message, Span as ASpan};
 
 #[derive(Debug)]
 /// Rust-level model of a concrete counterexample
@@ -18,6 +19,8 @@ pub struct Debugger {
     air_model: AModel,
     /// Internal mapping from a line in the source file to a snapshot ID
     line_map: HashMap<usize, Ident>,
+    /// Mapping from a line in the source file to the set of visible variables
+    line_vars: HashMap<usize, Vec<VarIdent>>,
     // the current line number
     line: usize,
 }
@@ -25,12 +28,13 @@ pub struct Debugger {
 impl Debugger {
     pub fn new(
         air_model: AModel,
-        _assign_map: &HashMap<*const ASpan, HashSet<Arc<String>>>,
+        // _assign_map: &HashMap<*const ASpan, HashSet<Arc<String>>>,
+        assign_map: &Vec<(ASpan, Vec<VarIdent>)>,
         snap_map: &Vec<(ASpan, SnapPos)>,
         source_map: &SourceMap,
     ) -> Debugger {
         let mut line_map = HashMap::new();
-
+        let mut line_vars: HashMap<usize, Vec<VarIdent>> = HashMap::new();
         // let mut line_to_assigned = HashMap<usize, HashSet<Arc<String>>>::new();
 
         // for (air_span, vars) in assign_map {
@@ -40,6 +44,14 @@ impl Debugger {
 
         //     println!("{:?} {:?}", span_end.line, vars);
         // }
+        for (air_span, vars) in assign_map {
+            let span: &Span = &from_raw_span(&air_span.raw_span).expect("local span");
+            let (span_start, span_end) =
+                source_map.is_valid_span(*span).expect("internal error: invalid Span");
+            for line in span_start.line..=span_end.line {
+                line_vars.insert(line, vars.clone());
+            }
+        }
 
         if snap_map.len() > 0 {
             let (air_span, snap_pos) = &snap_map[0];
@@ -85,11 +97,11 @@ impl Debugger {
             for line in min_line..max_line {
                 match line_map.get(&line) {
                     Some(snap) => {
-                        println!("{} assigned to {:?}", line, snap);
+                        // println!("{} assigned to {:?}", line, snap);
                         cur_snap = snap.clone();
                     }
                     None => {
-                        println!("{} (missing) assigned to {:?}", line, cur_snap);
+                        // println!("{} (missing) assigned to {:?}", line, cur_snap);
                         let _ = line_map.insert(line, cur_snap.clone());
                     }
                 }
@@ -101,30 +113,41 @@ impl Debugger {
             let span: &Span = &from_raw_span(&air_span.raw_span).expect("local span");
             let (start, end) =
                 source_map.is_valid_span(*span).expect("internal error: invalid Span");
-            println!("Span from {} to {} => {:?}", start.line, end.line, snap_pos);
+            // println!("Span from {} to {} => {:?}", start.line, end.line, snap_pos);
         }
-        Debugger { air_model, line_map, line: 0 }
+        Debugger { air_model, line_map, line_vars, line: 0 }
     }
 
     fn set_line(&mut self, line: usize) {
+        // if self.line_map.contains_key(&line) {
         if let None = self.line_map.get(&line) {
             println!("invalid line number {}, no snapshot found", line);
         } else {
             self.line = line;
-            println!("line number set to {}", line);
+            // println!("line number set to {}", line);
         }
     }
 
-    fn translate_variable(&self, name: &Ident) -> Option<String> {
+    fn translate_variable(&self, name: &str) -> Option<String> {
         let sid = self.line_map.get(&self.line)?;
-        let name = suffix_local_stmt_id(&(Arc::new(name.to_string())));
-        self.air_model.translate_variable(sid, &name)
+        // let name = suffix_local_stmt_id(&(Arc::new(name.to_string())));
+        // self.air_model.translate_variable(sid, &name)
+        let vars = self.line_vars.get(&self.line)?;
+        let mut selected: Option<VarIdent> = None;
+        for var in vars {
+            if user_local_name(var) == name {
+                selected = Some(var.clone());
+            }
+        }
+        let var = selected?;
+        let air_ident = suffix_local_unique_id(&var);
+        self.air_model.translate_variable(sid, &air_ident)
     }
 
     fn rewrite_eval_expr(&self, expr: &sise::Node) -> Option<sise::Node> {
         match expr {
             Node::Atom(var) => {
-                let name = self.translate_variable(&Arc::new(String::from(var)))?;
+                let name = self.translate_variable(var)?;
                 Some(Node::Atom(name))
             }
             Node::List(app) => {
@@ -146,23 +169,60 @@ impl Debugger {
         }
     }
 
-    fn eval_expr(&self, context: &mut air::context::Context, expr: &[u8]) {
-        let mut parser = sise::Parser::new(expr);
-        let node = sise::read_into_tree(&mut parser).unwrap();
-        let expr = self.rewrite_eval_expr(&node).unwrap();
-        let result = context.eval_expr(expr);
-        println!("{}", result);
+    // fn eval_expr(&self, context: &mut air::context::Context, expr: &[u8]) {
+    //     let mut parser = sise::Parser::new(expr);
+    //     let node = sise::read_into_tree(&mut parser).unwrap();
+    //     let expr = self.rewrite_eval_expr(&node).unwrap();
+    //     let result = context.eval_expr(expr);
+    //     println!("{}", result);
+
+    fn eval_expr(&self, context: &mut air::context::Context, expr: &str) -> Result<String, String> {
+        let mut parser = sise::Parser::new(expr.as_bytes());
+        let node = sise::read_into_tree(&mut parser)
+            .map_err(|e| format!("parse error: {e}"))?;
+        let rewritten = self
+            .rewrite_eval_expr(&node)
+            .ok_or_else(|| "variable not found in current snapshot".to_string())?;
+        Ok(context.eval_expr(rewritten))
     }
 
-    pub fn start_shell(&mut self, context: &mut air::context::Context) {
+    pub fn start_shell(&mut self, context: &mut air::context::Context, error: &Message, source_map: &SourceMap) {
         println!("welcome to verus debugger shell");
 
-        self.set_line(26);
-
-        self.eval_expr(context, b"x");
-        // self.eval_expr(context, b"y");
-        self.eval_expr(context, b"(add_one x)");
-        // self.eval_expr(context, b"(add_one (add_one x))");
+        // Try to get line number from the error's primary span
+        let error_line = error.spans.first()
+            .and_then(|span| from_raw_span(&span.raw_span))
+            .and_then(|rust_span| source_map.is_valid_span(rust_span).ok())
+            .and_then(|(start_loc, _)| {
+                let mut lines: Vec<_> = self.line_map.keys().cloned().collect();
+                lines.sort();
+                lines.iter()
+                    .min_by_key(|&&line| (line as i64 - start_loc.line as i64).abs())
+                    .copied()
+            });
+        
+        if let Some(line) = error_line {
+            self.set_line(line);
+        } else if let Some(&first_line) = self.line_map.keys().min() {
+            println!("could not determine error line, using first available line");
+            self.set_line(first_line);
+        } else {
+            println!("no line mappings available");
+            return;
+        }
+        
+        if let Some(vars) = self.line_vars.get(&self.line).cloned() {
+            println!("model:");
+            for var in vars {
+                let name = user_local_name(&var);
+                match self.eval_expr(context, &name) {
+                    Ok(value) => println!("    {} = {}", name, value),
+                    Err(err) => println!("    {} = <{}>", name, err),
+                }
+            }
+        } else {
+            println!("no variables available at this line");
+        }
     }
 }
 

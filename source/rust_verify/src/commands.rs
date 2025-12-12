@@ -51,6 +51,7 @@ pub enum OpKind {
         query_op: QueryOp,
         commands_with_context_list: Arc<Vec<CommandsWithContext>>,
         snap_map: Arc<Vec<(vir::messages::Span, SnapPos)>>,
+        assign_map: Arc<Vec<(vir::messages::Span, Vec<vir::ast::VarIdent>)>>,
         profile_rerun: bool,
         func_check_sst: Option<Arc<FuncCheckSst>>,
     },
@@ -229,6 +230,7 @@ impl<'a> OpGenerator<'a> {
                     QueryOp::SpecTermination,
                     commands,
                     snap_map,
+                    vec![],
                     &function,
                     None,
                 ));
@@ -290,7 +292,7 @@ impl<'a> OpGenerator<'a> {
             return Ok(vec![]);
         };
 
-        let (commands, snap_map) =
+        let (commands, snap_map, assign_map) =
             vir::sst_to_air_func::func_sst_to_air(self.ctx, &function, func_check_sst)?;
 
         self.ctx.fun = None;
@@ -299,6 +301,7 @@ impl<'a> OpGenerator<'a> {
             QueryOp::Body(style),
             commands,
             snap_map,
+            assign_map,
             &function,
             Some(func_check_sst.clone()),
         )])
@@ -312,13 +315,13 @@ impl<'a> OpGenerator<'a> {
     ) -> Result<Op, VirErr> {
         self.ctx.fun = mk_fun_ctx(&function, false /*recommend*/);
 
-        let (commands, snap_map) =
+        let (commands, snap_map, assign_map) =
             vir::sst_to_air_func::func_sst_to_air(self.ctx, &function, &expanded_function_sst)?;
         let commands = focus_commands_with_context_on_assert_id(commands, assert_id);
 
         self.ctx.fun = None;
 
-        Ok(Op::query(QueryOp::Body(Style::Expanded), commands, snap_map, &function, None))
+        Ok(Op::query(QueryOp::Body(Style::Expanded), commands, snap_map, assign_map, &function, None))
     }
 }
 
@@ -406,6 +409,7 @@ impl<'a, 'b> FunctionOpGenerator<'a, 'b> {
         query_op: QueryOp,
         commands_with_context_list: Arc<Vec<CommandsWithContext>>,
         snap_map: Arc<Vec<(vir::messages::Span, SnapPos)>>,
+        assign_map: Arc<Vec<(vir::messages::Span, Vec<vir::ast::VarIdent>)>>,
         function: &FunctionSst,
         func_check_sst: Option<Arc<FuncCheckSst>>,
     ) {
@@ -414,6 +418,7 @@ impl<'a, 'b> FunctionOpGenerator<'a, 'b> {
                 query_op,
                 commands_with_context_list,
                 snap_map,
+                assign_map,
                 profile_rerun: true,
                 func_check_sst,
             },
@@ -536,6 +541,7 @@ impl Op {
         query_op: QueryOp,
         commands: Arc<Vec<CommandsWithContext>>,
         snap_map: Vec<(vir::messages::Span, SnapPos)>,
+        assign_map: Vec<(vir::messages::Span, Vec<vir::ast::VarIdent>)>,
         f: &FunctionSst,
         func_check_sst: Option<Arc<FuncCheckSst>>,
     ) -> Self {
@@ -544,6 +550,7 @@ impl Op {
                 query_op,
                 commands_with_context_list: commands,
                 snap_map: Arc::new(snap_map),
+                assign_map: Arc::new(assign_map),
                 profile_rerun: false,
                 func_check_sst,
             },

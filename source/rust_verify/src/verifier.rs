@@ -720,7 +720,7 @@ impl Verifier {
         diagnostics_to_report: &std::cell::RefCell<Option<PanicOnDropVec<(Message, MessageLevel)>>>,
         level: Option<MessageLevel>,
         air_context: &mut air::context::Context,
-        assign_map: &HashMap<*const vir::messages::Span, HashSet<Arc<std::string::String>>>,
+        assign_map: &Vec<(vir::messages::Span, Vec<vir::ast::VarIdent>)>,
         snap_map: &Vec<(vir::messages::Span, SnapPos)>,
         command: &Command,
         context: &CommandContext,
@@ -909,9 +909,11 @@ impl Verifier {
 
                         if self.args.debugger {
                             if let Some(source_map) = source_map {
+                                air_context.discard_pending_commands();
                                 let mut debugger =
                                     Debugger::new(air_model, assign_map, snap_map, source_map);
-                                debugger.start_shell(air_context);
+                                debugger.start_shell(air_context, &error, source_map);
+                                break;
                             } else {
                                 reporter.report(&message(
                                     MessageLevel::Warning,
@@ -1011,7 +1013,8 @@ impl Verifier {
         diagnostics_to_report: &std::cell::RefCell<Option<PanicOnDropVec<(Message, MessageLevel)>>>,
         air_context: &mut air::context::Context,
         commands_with_context: CommandsWithContext,
-        assign_map: &HashMap<*const vir::messages::Span, HashSet<Arc<String>>>,
+        // assign_map: &HashMap<*const vir::messages::Span, HashSet<Arc<String>>>,
+        assign_map: &Vec<(vir::messages::Span, Vec<vir::ast::VarIdent>)>,
         snap_map: &Vec<(vir::messages::Span, SnapPos)>,
         bucket_id: &BucketId,
         function_name: &Fun,
@@ -1491,6 +1494,7 @@ impl Verifier {
                         query_op,
                         commands_with_context_list,
                         snap_map,
+                        assign_map,
                         profile_rerun,
                         func_check_sst,
                     } => {
@@ -1612,7 +1616,7 @@ impl Verifier {
                                 &diagnostics_to_report,
                                 query_air_context,
                                 cmds.clone(),
-                                &HashMap::new(),
+                                assign_map.as_ref(),
                                 &snap_map,
                                 bucket_id,
                                 &function.x.name,
@@ -1769,6 +1773,7 @@ impl Verifier {
                                         query_op.clone(),
                                         commands_with_context_list.clone(),
                                         snap_map.clone(),
+                                        assign_map.clone(),
                                         function,
                                         func_check_sst.clone(),
                                     );

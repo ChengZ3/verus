@@ -533,6 +533,13 @@ impl Context {
         }
     }
 
+    /// Drop any pending SMT commands that haven't yet been sent to the solver.
+    /// This is useful when we want to keep the current model (e.g., for the debugger)
+    /// without executing the queued commands that would otherwise invalidate it.
+    pub fn discard_pending_commands(&mut self) {
+        let _ = self.smt_log.take_pipe_data();
+    }
+
     pub fn eval_expr(&mut self, expr: sise::Node) -> String {
         self.smt_log.log_eval(expr);
         let smt_data = self.smt_log.take_pipe_data();

@@ -1,6 +1,6 @@
 use crate::ast::{
     Fun, FunctionKind, Ident, Idents, ItemKind, Mode, SpannedTyped, Typ, TypX, Typs, VarBinder,
-    VarBinderX, VirErr,
+    VarBinderX, VarIdent, VirErr,
 };
 use crate::ast_util::{LowerUniqueVar, QUANT_FORALL};
 use crate::context::Ctx;
@@ -266,7 +266,7 @@ fn func_body_to_air(
     }
 
     if let Some(termination_check) = termination_check {
-        let (termination_commands, _snap_map) = crate::sst_to_air::body_stm_to_air(
+        let (termination_commands, _snap_map, _assign_map) = crate::sst_to_air::body_stm_to_air(
             ctx,
             &function.span,
             &function.x.typ_params,
@@ -931,8 +931,15 @@ pub fn func_sst_to_air(
     ctx: &Ctx,
     function: &FunctionSst,
     func_check_sst: &FuncCheckSst,
-) -> Result<(Arc<Vec<CommandsWithContext>>, Vec<(Span, SnapPos)>), VirErr> {
-    let (commands, snap_map) = crate::sst_to_air::body_stm_to_air(
+) -> Result<
+    (
+        Arc<Vec<CommandsWithContext>>,
+        Vec<(Span, SnapPos)>,
+        Vec<(Span, Vec<VarIdent>)>,
+    ),
+    VirErr,
+> {
+    let (commands, snap_map, assign_map) = crate::sst_to_air::body_stm_to_air(
         ctx,
         &function.span,
         &function.x.typ_params,
@@ -945,5 +952,5 @@ pub fn func_sst_to_air(
         function.x.attrs.nonlinear,
     )?;
 
-    Ok((Arc::new(commands), snap_map))
+    Ok((Arc::new(commands), snap_map, assign_map))
 }

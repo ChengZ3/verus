@@ -2862,7 +2862,14 @@ pub(crate) fn body_stm_to_air(
     is_integer_ring: bool,
     is_bit_vector_mode: bool,
     is_nonlinear: bool,
-) -> Result<(Vec<CommandsWithContext>, Vec<(Span, SnapPos)>), VirErr> {
+) -> Result<
+    (
+        Vec<CommandsWithContext>,
+        Vec<(Span, SnapPos)>,
+        Vec<(Span, Vec<VarIdent>)>,
+    ),
+    VirErr,
+> {
     let FuncCheckSst {
         reqs,
         post_condition,
@@ -2894,7 +2901,7 @@ pub(crate) fn body_stm_to_air(
             ));
         }
 
-        return Ok((commands, vec![]));
+        return Ok((commands, vec![], vec![]));
     }
 
     // Verifying a single function can generate multiple SMT queries.
@@ -3117,7 +3124,14 @@ pub(crate) fn body_stm_to_air(
             is_integer_ring || is_nonlinear,
         ));
     }
-    Ok((state.commands, state.snap_map))
+    let mut debugger_assign_map: Vec<(Span, Vec<VarIdent>)> = Vec::new();
+    for (stm_ptr, vars) in state.assign_map.iter() {
+        // TODO: Safe?
+        let stm = unsafe { &**stm_ptr };
+        debugger_assign_map.push((stm.span.clone(), vars.iter().cloned().collect()));
+    }
+
+    Ok((state.commands, state.snap_map, debugger_assign_map))
 }
 
 /// At function returns, we need to tell the SMT solver that the newly created opaque type is indeed the same type
